@@ -6,7 +6,7 @@
 //      ...    f_name: .asciz "name"   r_name: .asciz "required|max:40"
 //
 //      LA x0, rules
-//      bl _validate
+//      bl _validation_validate
 //      cbz x0, invalid               // the response is already a redirect
 //
 //  Rules: required, max:N, min:N (string length in UTF-8 characters), email,
@@ -42,9 +42,9 @@ l_r_min:      .asciz "min"
 l_r_email:    .asciz "email"
 l_r_in:       .asciz "in"
 
-// bool _validate(rules) — 1 when every field passes; 0 when it failed and
+// bool _validation_validate(rules) — 1 when every field passes; 0 when it failed and
 // the redirect back has been written
-FN _validate
+FN _validation_validate
     ENTER
     sub sp, sp, #(VD_MAX_ERRORS * VD_ERR_SIZE)
     mov x19, x0                     // rules cursor
@@ -54,7 +54,7 @@ FN _validate
     ldr x22, [x19, #8]              // rules cstr
     add x19, x19, #16
     mov x0, x21
-    bl _request_input
+    bl _http_request_input
     mov x23, x0                     // value ptr (0 when absent)
     mov x24, x1                     // value len
     mov x0, x24                     // UTF-8 character count
@@ -81,7 +81,7 @@ FN _validate
 5:  mov x0, x22                     // name length up to ':'
     sub x1, x26, x22
     mov w2, #58
-    bl _mem_chr
+    bl _core_mem_chr
     sub x27, x26, x22               // name len
     mov x28, x26                    // param ptr (empty)
     tbnz x0, #63, 6f
@@ -92,28 +92,28 @@ FN _validate
     mov x0, x22
     mov x1, x27
     LA x2, l_r_required
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbnz x0, 20f
     cbz x24, 1b                     // empty and not required: skip the rest
     mov x0, x22
     mov x1, x27
     LA x2, l_r_max
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbnz x0, 21f
     mov x0, x22
     mov x1, x27
     LA x2, l_r_min
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbnz x0, 22f
     mov x0, x22
     mov x1, x27
     LA x2, l_r_email
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbnz x0, 23f
     mov x0, x22
     mov x1, x27
     LA x2, l_r_in
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbnz x0, 24f
     b 40f                           // unknown rule: ignored
 
@@ -124,7 +124,7 @@ FN _validate
     b 1b                            // a failed implicit rule stops the field
 21: mov x0, x28                     // max:N
     sub x1, x26, x28
-    bl _parse_uint
+    bl _core_parse_uint
     cmp x25, x0
     b.ls 40f
     LA x0, l_the
@@ -134,7 +134,7 @@ FN _validate
     b 40f
 22: mov x0, x28                     // min:N
     sub x1, x26, x28
-    bl _parse_uint
+    bl _core_parse_uint
     cmp x25, x0
     b.hs 40f
     LA x0, l_the
@@ -144,7 +144,7 @@ FN _validate
     b 40f
 23: mov x0, x23                     // email
     mov x1, x24
-    bl _vd_is_email
+    bl _validation_vd_is_email
     cbnz x0, 40f
     LA x0, l_the
     LA x3, l_m_email
@@ -166,7 +166,7 @@ FN _validate
     mov x0, x9
     mov x1, x23
     mov x2, x24
-    bl _mem_eq
+    bl _core_mem_eq
     ldp x9, x10, [sp], #16
     cbnz x0, 40f                    // listed
 244: cmp x10, x26
@@ -193,7 +193,7 @@ FN _validate
     mov x4, x28
     sub x5, x26, x28
     mov x1, x21
-    bl _vd_message
+    bl _validation_vd_message
     cbz x0, 69f
     mov x9, #VD_ERR_SIZE
     add x10, x29, #16               // the error list, above this frame
@@ -221,7 +221,7 @@ FN _validate
     mul x9, x21, x9
     add x22, sp, x9
     ldr x0, [x22]
-    bl _str_len
+    bl _core_str_len
     mov x2, x0
     ldr x1, [x22]
     ldp x3, x4, [x22, #8]
@@ -231,11 +231,11 @@ FN _validate
     b 51b
 52: TLDG x0, T_req_query
     TLDG x1, T_req_query_len
-    bl _vd_flash_input
+    bl _validation_vd_flash_input
     TLDG x0, T_req_body
     TLDG x1, T_req_body_len
-    bl _vd_flash_input
-    bl _redirect_back
+    bl _validation_vd_flash_input
+    bl _validation_redirect_back
     mov x0, #0
     b 59f
 58: mov x0, #1
@@ -258,10 +258,10 @@ FN _validation_error
     mov x2, #0
     bl _session_forget
     mov x0, x19
-    bl _str_len
+    bl _core_str_len
     mov x21, x0
     mov x0, x20
-    bl _str_len
+    bl _core_str_len
     mov x4, x0
     mov x3, x20
     mov x2, x21
@@ -270,17 +270,17 @@ FN _validation_error
     bl _session_put
     TLDG x0, T_req_query
     TLDG x1, T_req_query_len
-    bl _vd_flash_input
+    bl _validation_vd_flash_input
     TLDG x0, T_req_body
     TLDG x1, T_req_body_len
-    bl _vd_flash_input
-    bl _redirect_back
+    bl _validation_vd_flash_input
+    bl _validation_redirect_back
     LEAVE
 
-// (ptr, len) _vd_message(a_cstr, field_cstr, -, b_cstr, param_ptr,
+// (ptr, len) _validation_vd_message(a_cstr, field_cstr, -, b_cstr, param_ptr,
 // param_len, c_cstr) — "a" + field (with '_' as ' ') + "b" + param + "c" in
 // the arena; (0, 0) when it is exhausted
-FN _vd_message
+FN _validation_vd_message
     ENTER
     mov x19, x0
     mov x20, x1
@@ -289,24 +289,24 @@ FN _vd_message
     mov x24, x5
     mov x25, x6
     mov x0, x19
-    bl _str_len
+    bl _core_str_len
     mov x26, x0
     mov x0, x20
-    bl _str_len
+    bl _core_str_len
     add x26, x26, x0
     mov x0, x22
-    bl _str_len
+    bl _core_str_len
     add x26, x26, x0
     mov x0, x25
-    bl _str_len
+    bl _core_str_len
     add x26, x26, x0
     add x0, x26, x24
     add x0, x0, #1
-    bl _arena_alloc
+    bl _core_arena_alloc
     cbz x0, 8f
     mov x21, x0
     mov x1, x19
-    bl _buf_cstr
+    bl _core_buf_cstr
 1:  ldrb w9, [x20], #1              // the attribute name
     cbz w9, 2f
     cmp w9, #95                     // '_'
@@ -315,12 +315,12 @@ FN _vd_message
     strb w9, [x0], #1
     b 1b
 2:  mov x1, x22
-    bl _buf_cstr
+    bl _core_buf_cstr
     mov x1, x23
     mov x2, x24
-    bl _mem_copy
+    bl _core_mem_copy
     mov x1, x25
-    bl _buf_cstr
+    bl _core_buf_cstr
     sub x1, x0, x21
     mov x0, x21
     LEAVE
@@ -328,12 +328,12 @@ FN _vd_message
     mov x1, #0
     LEAVE
 
-// bool _vd_is_email(ptr, len) — a practical subset of RFC 5322 addr-spec
+// bool _validation_vd_is_email(ptr, len) — a practical subset of RFC 5322 addr-spec
 // (Laravel's default `email` rule): local@domain, one '@'; the local part
 // 1-64 bytes of atext and non-ASCII with single inner dots; the domain
 // dot-separated labels of letters, digits, '-' and non-ASCII, each 1-63
 // bytes and not starting or ending with '-'
-FN _vd_is_email
+FN _validation_vd_is_email
     mov x9, #0                      // index
     mov x10, #-1                    // '@' position
 1:  cmp x9, x1
@@ -427,10 +427,10 @@ FN _vd_is_email
 SECTION_CSTRING
 l_atext: .asciz "!#$%&'*+-/=?^_`{|}~"
 
-// void _vd_flash_input(data, len) — flash each form field of an
+// void _validation_vd_flash_input(data, len) — flash each form field of an
 // x-www-form-urlencoded string as old input (decoded, trimmed), except the
 // password fields Laravel never flashes. Too-long fields are not kept.
-FN _vd_flash_input
+FN _validation_vd_flash_input
     ENTER
     mov x19, x0                     // cursor
     add x20, x0, x1                 // end
@@ -439,14 +439,14 @@ FN _vd_flash_input
     mov x0, x19
     sub x1, x20, x19
     mov w2, #38                     // '&'
-    bl _mem_chr
+    bl _core_mem_chr
     sub x21, x20, x19
     cmp x0, #0
     csel x21, x0, x21, ge           // pair length
     mov x0, x19
     mov x1, x21
     mov w2, #61                     // '='
-    bl _mem_chr
+    bl _core_mem_chr
     mov x22, x21                    // key length
     add x23, x19, x21               // value
     mov x24, #0
@@ -464,7 +464,7 @@ FN _vd_flash_input
     b.hi 7f
     mov x0, x19
     mov x1, x22
-    bl _url_decode
+    bl _core_url_decode
     cbz x0, 7f
     mov x25, x0
     mov x26, x1
@@ -473,13 +473,13 @@ FN _vd_flash_input
     cbz x2, 4f
     mov x0, x25
     mov x1, x26
-    bl _slice_eq_cstr
+    bl _core_slice_eq_cstr
     cbnz x0, 7f
     b 3b
 4:  mov x0, x23
     mov x1, x24
-    bl _url_decode
-    bl _trim
+    bl _core_url_decode
+    bl _core_trim
     mov x3, x0
     mov x4, x1
     cbnz x3, 5f
@@ -501,31 +501,31 @@ SECTION_CONST
 .p2align 3
 l_dont_flash: .quad l_dn_pw, l_dn_pwc, l_dn_cur, 0
 
-// void _redirect_back() — 303 to url()->previous(): the Referer's path when
+// void _validation_redirect_back() — 303 to url()->previous(): the Referer's path when
 // it is http(s)://<this Host>/..., else the current path. The target is
 // always a local path ("/x", never "//x" or "/\x") of printable ASCII.
-FN _redirect_back
+FN _validation_redirect_back
     ENTER
     LSTR x0, "\nreferer:"
-    bl _request_header
+    bl _http_request_header
     mov x19, x0
     mov x20, x1
     cbz x19, 5f
     LSTR x0, "\nhost:"
-    bl _request_header
+    bl _http_request_header
     mov x21, x0
     mov x22, x1
     cbz x21, 5f
     mov x0, x19                     // strip the scheme
     mov x1, x20
     LSTR x2, "http://"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     mov x9, #7
     cbnz x0, 1f
     mov x0, x19
     mov x1, x20
     LSTR x2, "https://"
-    bl _slice_starts_cstr
+    bl _core_slice_starts_cstr
     cbz x0, 5f
     mov x9, #8
 1:  add x19, x19, x9
@@ -535,30 +535,30 @@ FN _redirect_back
     mov x0, x19
     mov x1, x21
     mov x2, x22
-    bl _mem_eq
+    bl _core_mem_eq
     cbz x0, 5f
     add x19, x19, x22
     sub x20, x20, x22
     mov x0, x19
     mov x1, x20
-    bl _vd_local_path
+    bl _validation_vd_local_path
     cbnz x0, 6f
 5:  TLDG x19, T_req_path
     TLDG x20, T_req_path_len
     mov x0, x19
     mov x1, x20
-    bl _vd_local_path
+    bl _validation_vd_local_path
     cbnz x0, 6f
     LSTR x19, "/"
     mov x20, #1
 6:  mov x0, x19
     mov x1, x20
     mov x2, #303
-    bl _redirect
+    bl _http_redirect
     LEAVE
 
-// bool _vd_local_path(ptr, len) — "/" + printable ASCII, not "//" or "/\"
-FN _vd_local_path
+// bool _validation_vd_local_path(ptr, len) — "/" + printable ASCII, not "//" or "/\"
+FN _validation_vd_local_path
     cbz x1, 8f
     ldrb w9, [x0]
     cmp w9, #47

@@ -6,7 +6,7 @@
 #      ...    f_name: .asciz "name"   r_name: .asciz "required|max:40"
 #
 #      LA rdi, rules
-#      call _validate
+#      call _validation_validate
 #      test rax, rax
 #      jz invalid                    # the response is already a redirect
 #
@@ -27,7 +27,7 @@
 .equ VD_MAX_ERRORS, 32
 .equ VD_ERR_SIZE,   24              # field cstr, message ptr, message len
 
-# _validate's frame, addressed from rbp (so the local error recorder, entered
+# _validation_validate's frame, addressed from rbp (so the local error recorder, entered
 # with `call`, sees the same slots). ENTER puts its locals at rbp - 48 - size.
 .equ VD_LOCALS, 64 + VD_MAX_ERRORS * VD_ERR_SIZE
 .equ V_BASE,  -(48 + VD_LOCALS)
@@ -55,11 +55,11 @@ l_r_min:      .asciz "min"
 l_r_email:    .asciz "email"
 l_r_in:       .asciz "in"
 
-# bool _validate(rules) — 1 when every field passes; 0 when it failed and
+# bool _validation_validate(rules) — 1 when every field passes; 0 when it failed and
 # the redirect back has been written
 #   rbx field cstr, r12 rule start, r13 rule end, r14 parameter ptr
 #   (r14..r13 is the parameter), r15 value len
-FN _validate
+FN _validation_validate
     ENTER VD_LOCALS
     mov qword ptr [rbp + V_RULES], rdi
     mov qword ptr [rbp + V_NERR], 0
@@ -71,7 +71,7 @@ FN _validate
     add rax, 16
     mov qword ptr [rbp + V_RULES], rax
     mov rdi, rbx
-    call _request_input
+    call _http_request_input
     mov qword ptr [rbp + V_VPTR], rax
     mov r15, rdx
     xor eax, eax                            # UTF-8 character count
@@ -104,7 +104,7 @@ FN _validate
     mov rsi, r13
     sub rsi, r12
     mov edx, 58
-    call _mem_chr
+    call _core_mem_chr
     mov rcx, r13
     sub rcx, r12
     mov qword ptr [rbp + V_NLEN], rcx       # name len
@@ -117,7 +117,7 @@ FN _validate
     mov rdi, r12
     mov rsi, qword ptr [rbp + V_NLEN]
     LA rdx, l_r_required
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jnz 20f
     test r15, r15
@@ -125,25 +125,25 @@ FN _validate
     mov rdi, r12
     mov rsi, qword ptr [rbp + V_NLEN]
     LA rdx, l_r_max
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jnz 21f
     mov rdi, r12
     mov rsi, qword ptr [rbp + V_NLEN]
     LA rdx, l_r_min
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jnz 22f
     mov rdi, r12
     mov rsi, qword ptr [rbp + V_NLEN]
     LA rdx, l_r_email
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jnz 23f
     mov rdi, r12
     mov rsi, qword ptr [rbp + V_NLEN]
     LA rdx, l_r_in
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jnz 24f
     jmp 40f                                 # unknown rule: ignored
@@ -157,7 +157,7 @@ FN _validate
 21: mov rdi, r14                            # max:N
     mov rsi, r13
     sub rsi, r14
-    call _parse_uint
+    call _core_parse_uint
     cmp qword ptr [rbp + V_CHARS], rax
     jbe 40f
     LA rdi, l_the
@@ -168,7 +168,7 @@ FN _validate
 22: mov rdi, r14                            # min:N
     mov rsi, r13
     sub rsi, r14
-    call _parse_uint
+    call _core_parse_uint
     cmp qword ptr [rbp + V_CHARS], rax
     jae 40f
     LA rdi, l_the
@@ -178,7 +178,7 @@ FN _validate
     jmp 40f
 23: mov rdi, qword ptr [rbp + V_VPTR]       # email
     mov rsi, r15
-    call _vd_is_email
+    call _validation_vd_is_email
     test rax, rax
     jnz 40f
     LA rdi, l_the
@@ -200,7 +200,7 @@ FN _validate
     jne 244f
     mov rdi, r14
     mov rsi, qword ptr [rbp + V_VPTR]
-    call _mem_eq
+    call _core_mem_eq
     test rax, rax
     jnz 40f                                 # listed
 244: mov rcx, qword ptr [rbp + V_TMP]
@@ -219,7 +219,7 @@ FN _validate
 41: mov r12, r13
     jmp 3b
 
-    # record an error (local subroutine; rbp is still _validate's frame):
+    # record an error (local subroutine; rbp is still _validation_validate's frame):
     # message = rdi . field . rcx [. param . r10]
 60: LA r10, l_nothing
     mov r14, r13                            # no parameter
@@ -231,7 +231,7 @@ FN _validate
     mov r9, r13
     sub r9, r14
     mov rsi, rbx
-    call _vd_message
+    call _validation_vd_message
     add rsp, 24
     test rax, rax
     jz 69f
@@ -262,7 +262,7 @@ FN _validate
     imul r12, rbx, VD_ERR_SIZE
     lea r12, [rbp + r12 + V_ERRS]
     mov rdi, qword ptr [r12]
-    call _str_len
+    call _core_str_len
     mov rdx, rax
     mov rsi, qword ptr [r12]
     mov rcx, qword ptr [r12 + 8]
@@ -273,11 +273,11 @@ FN _validate
     jmp 51b
 52: TLDG rdi, T_req_query
     TLDG rsi, T_req_query_len
-    call _vd_flash_input
+    call _validation_vd_flash_input
     TLDG rdi, T_req_body
     TLDG rsi, T_req_body_len
-    call _vd_flash_input
-    call _redirect_back
+    call _validation_vd_flash_input
+    call _validation_redirect_back
     xor eax, eax
     jmp 59f
 58: mov eax, 1
@@ -299,10 +299,10 @@ FN _validation_error
     xor edx, edx
     call _session_forget
     mov rdi, rbx
-    call _str_len
+    call _core_str_len
     mov r13, rax
     mov rdi, r12
-    call _str_len
+    call _core_str_len
     mov r8, rax
     mov rcx, r12
     mov rdx, r13
@@ -311,18 +311,18 @@ FN _validation_error
     call _session_put
     TLDG rdi, T_req_query
     TLDG rsi, T_req_query_len
-    call _vd_flash_input
+    call _validation_vd_flash_input
     TLDG rdi, T_req_body
     TLDG rsi, T_req_body_len
-    call _vd_flash_input
-    call _redirect_back
+    call _validation_vd_flash_input
+    call _validation_redirect_back
     LEAVE
 
-# (ptr, len) _vd_message(a_cstr, field_cstr, -, b_cstr, param_ptr,
+# (ptr, len) _validation_vd_message(a_cstr, field_cstr, -, b_cstr, param_ptr,
 # param_len, c_cstr) — "a" + field (with '_' as ' ') + "b" + param + "c" in
 # the arena; (0, 0) when it is exhausted. c_cstr, the 7th argument, is on
 # the stack (SysV: [rsp + 8] at entry).
-FN _vd_message
+FN _validation_vd_message
     ENTER 16                                # [rsp] c_cstr, [rsp + 8] size / base
     mov rbx, rdi
     mov r12, rsi
@@ -332,25 +332,25 @@ FN _vd_message
     mov rax, qword ptr [rbp + 16]
     mov qword ptr [rsp], rax
     mov rdi, rbx
-    call _str_len
+    call _core_str_len
     mov qword ptr [rsp + 8], rax
     mov rdi, r12
-    call _str_len
+    call _core_str_len
     add qword ptr [rsp + 8], rax
     mov rdi, r13
-    call _str_len
+    call _core_str_len
     add qword ptr [rsp + 8], rax
     mov rdi, qword ptr [rsp]
-    call _str_len
+    call _core_str_len
     add rax, qword ptr [rsp + 8]
     lea rdi, [rax + r15 + 1]
-    call _arena_alloc
+    call _core_arena_alloc
     test rax, rax
     jz 8f
     mov qword ptr [rsp + 8], rax            # base
     mov rdi, rax
     mov rsi, rbx
-    call _buf_cstr
+    call _core_buf_cstr
     mov rdi, rax
 1:  movzx ecx, byte ptr [r12]               # the attribute name
     inc r12
@@ -363,14 +363,14 @@ FN _vd_message
     inc rdi
     jmp 1b
 2:  mov rsi, r13
-    call _buf_cstr
+    call _core_buf_cstr
     mov rdi, rax
     mov rsi, r14
     mov rdx, r15
-    call _mem_copy
+    call _core_mem_copy
     mov rdi, rax
     mov rsi, qword ptr [rsp]
-    call _buf_cstr
+    call _core_buf_cstr
     mov rdx, rax
     mov rax, qword ptr [rsp + 8]
     sub rdx, rax
@@ -379,13 +379,13 @@ FN _vd_message
     xor edx, edx
     LEAVE
 
-# bool _vd_is_email(ptr, len) — a practical subset of RFC 5322 addr-spec
+# bool _validation_vd_is_email(ptr, len) — a practical subset of RFC 5322 addr-spec
 # (Laravel's default `email` rule): local@domain, one '@'; the local part
 # 1-64 bytes of atext and non-ASCII with single inner dots; the domain
 # dot-separated labels of letters, digits, '-' and non-ASCII, each 1-63
 # bytes and not starting or ending with '-'
 #   rcx index, r8 '@' position, eax byte, r9d previous byte, rdx label length
-FN _vd_is_email
+FN _validation_vd_is_email
     xor ecx, ecx                            # index
     mov r8, -1                              # '@' position
 1:  cmp rcx, rsi
@@ -488,11 +488,11 @@ FN _vd_is_email
 SECTION_CSTRING
 l_atext: .asciz "!#$%&'*+-/=?^_`{|}~"
 
-# void _vd_flash_input(data, len) — flash each form field of an
+# void _validation_vd_flash_input(data, len) — flash each form field of an
 # x-www-form-urlencoded string as old input (decoded, trimmed), except the
 # password fields Laravel never flashes. Too-long fields are not kept.
 #   rbx cursor, r12 end, r13 pair length, r14/r15 decoded key
-FN _vd_flash_input
+FN _validation_vd_flash_input
     ENTER 32                                # [rsp] key len, +8 value ptr,
     mov rbx, rdi                            # +16 value len, +24 l_dont_flash cursor
     lea r12, [rdi + rsi]
@@ -502,7 +502,7 @@ FN _vd_flash_input
     mov rsi, r12
     sub rsi, rbx
     mov edx, 38                             # '&'
-    call _mem_chr
+    call _core_mem_chr
     mov r13, r12
     sub r13, rbx
     test rax, rax
@@ -510,7 +510,7 @@ FN _vd_flash_input
     mov rdi, rbx
     mov rsi, r13
     mov edx, 61                             # '='
-    call _mem_chr
+    call _core_mem_chr
     mov qword ptr [rsp], r13                # key length
     lea rcx, [rbx + r13]
     mov qword ptr [rsp + 8], rcx            # value
@@ -533,7 +533,7 @@ FN _vd_flash_input
     ja 7f
     mov rdi, rbx
     mov rsi, rax
-    call _url_decode
+    call _core_url_decode
     test rax, rax
     jz 7f
     mov r14, rax
@@ -548,16 +548,16 @@ FN _vd_flash_input
     jz 4f
     mov rdi, r14
     mov rsi, r15
-    call _slice_eq_cstr
+    call _core_slice_eq_cstr
     test rax, rax
     jnz 7f
     jmp 3b
 4:  mov rdi, qword ptr [rsp + 8]
     mov rsi, qword ptr [rsp + 16]
-    call _url_decode
+    call _core_url_decode
     mov rdi, rax
     mov rsi, rdx
-    call _trim
+    call _core_trim
     mov rcx, rax
     mov r8, rdx
     test rcx, rcx
@@ -579,19 +579,19 @@ SECTION_CONST
 .p2align 3
 l_dont_flash: .quad l_dn_pw, l_dn_pwc, l_dn_cur, 0
 
-# void _redirect_back() — 303 to url()->previous(): the Referer's path when
+# void _validation_redirect_back() — 303 to url()->previous(): the Referer's path when
 # it is http(s)://<this Host>/..., else the current path. The target is
 # always a local path ("/x", never "//x" or "/\x") of printable ASCII.
-FN _redirect_back
+FN _validation_redirect_back
     ENTER
     LSTR rdi, "\nreferer:"
-    call _request_header
+    call _http_request_header
     mov rbx, rax
     mov r12, rdx
     test rbx, rbx
     jz 5f
     LSTR rdi, "\nhost:"
-    call _request_header
+    call _http_request_header
     mov r13, rax
     mov r14, rdx
     test r13, r13
@@ -599,14 +599,14 @@ FN _redirect_back
     mov rdi, rbx                            # strip the scheme
     mov rsi, r12
     LSTR rdx, "http://"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     mov r15d, 7
     test rax, rax
     jnz 1f
     mov rdi, rbx
     mov rsi, r12
     LSTR rdx, "https://"
-    call _slice_starts_cstr
+    call _core_slice_starts_cstr
     test rax, rax
     jz 5f
     mov r15d, 8
@@ -617,21 +617,21 @@ FN _redirect_back
     mov rdi, rbx
     mov rsi, r13
     mov rdx, r14
-    call _mem_eq
+    call _core_mem_eq
     test rax, rax
     jz 5f
     add rbx, r14
     sub r12, r14
     mov rdi, rbx
     mov rsi, r12
-    call _vd_local_path
+    call _validation_vd_local_path
     test rax, rax
     jnz 6f
 5:  TLDG rbx, T_req_path
     TLDG r12, T_req_path_len
     mov rdi, rbx
     mov rsi, r12
-    call _vd_local_path
+    call _validation_vd_local_path
     test rax, rax
     jnz 6f
     LSTR rbx, "/"
@@ -639,11 +639,11 @@ FN _redirect_back
 6:  mov rdi, rbx
     mov rsi, r12
     mov edx, 303
-    call _redirect
+    call _http_redirect
     LEAVE
 
-# bool _vd_local_path(ptr, len) — "/" + printable ASCII, not "//" or "/\"
-FN _vd_local_path
+# bool _validation_vd_local_path(ptr, len) — "/" + printable ASCII, not "//" or "/\"
+FN _validation_vd_local_path
     test rsi, rsi
     jz 8f
     cmp byte ptr [rdi], 47
